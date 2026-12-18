@@ -1,0 +1,23 @@
+{
+  "name": "vivaai",
+  "version": "1.0.0",
+  "description": "Local voice viva and classroom assessment studio",
+  "scripts": {
+    "test": "npm run build && ./test.sh",
+    "build": "vite build",
+    "start": "npm run build && ./run.sh"
+  },
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "lucide-react": "^1.94.0",
+    "playwright": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.4"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  }
+}
