@@ -5,8 +5,8 @@ Voice-based classroom assessments and private interview practice. Teachers desig
 ## Deploy to Vercel
 
 1. Import [RahulDhakad01/VivaAI](https://github.com/RahulDhakad01/VivaAI) using [Vercel New Project](https://vercel.com/new). Select the repository root, Vite preset and main branch. The included vercel.json builds the frontend into dist and routes API requests to api/index.py.
-2. Create a dedicated PostgreSQL database, for example through Neon. Set `DATABASE_URL` to the pooled connection string with TLS enabled. The database user needs permission to create tables. The app also recognizes `POSTGRES_URL`. The first API request creates the schema. Local SQLite data stays on the local computer.
-3. Set `GEMINI_API_KEY` to a fresh Gemini key. Set `GEMINI_MODEL` to `gemini-3.5-flash-lite` or another available Gemini model supporting audio and structured JSON. Use server environment variables without a VITE_ prefix. Use a separate database for previews.
+2. Under Storage, create a **private Vercel Blob** store and connect it to the project with the default BLOB prefix. VivaAI uses the project identity and BLOB_STORE_ID. No database URL or permanent read-write token is required. Local SQLite data stays local.
+3. Set `GEMINI_API_KEY` to a fresh Gemini key. Set `GEMINI_MODEL` to `gemini-3.5-flash-lite` or another available Gemini model supporting audio and structured JSON. Use server environment variables without a VITE_ prefix. Production and preview use distinct snapshot paths. Keep access to preview deployments and repository writes restricted.
 4. Deploy or redeploy after environment changes. Verify `/api/home` returns JSON with hosted and cloud set to true. Open the HTTPS URL, test the microphone, then follow the classroom walkthrough below.
 5. Keep the deployment access-restricted for a demo. Registration, guest practice and the microphone test are open to site visitors. Set provider quota limits and add identity verification, rate limiting and an appropriate retention policy before accepting real classroom data.
 
@@ -51,7 +51,7 @@ For optional cloud features, put GEMINI_API_KEY and GEMINI_MODEL in .env as show
 
 ## Data and limitations
 
-- The local server listens on loopback. The Vercel deployment uses PostgreSQL for persistent data.
+- The local server listens on loopback. The Vercel deployment stores a compressed SQLite snapshot in private Vercel Blob. Each request loads the snapshot and writes use conditional version checks. Conflicts require a retry. This design suits a small demo, since storage traffic increases with total data and concurrent submissions can conflict.
 - Accounts, class enrolment, submitted text, guides and grades persist locally in viva.sqlite by default. Passwords use salted scrypt. Sessions last 30 days. Unsubmitted text drafts use browser session storage, so keep the same tab. Audio is temporary and is discarded on leaving the question. Refreshing while recording loses the recording.
 - Local speech uses faster-whisper. Browser speech synthesis reads the prompt in the language of its text where supported. Mixed-language recognition, noisy environments, abbreviations, accents, short replies and synthesized voices can produce errors. Review transcripts before submitting. Local statistics are estimates. Long gaps are detected between segments. Filler words removed by the recognizer cannot be counted.
 - Optional cloud actions send the indicated content to Gemini. These include teacher generation, custom practice generation, a second transcription and practice feedback. The second transcription accepts the recording. A transcript change does not change the original speech statistics. Never put secrets in the frontend.

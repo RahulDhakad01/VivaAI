@@ -11,6 +11,7 @@ kill -0 "$pid"
 say -v Aman -o "$tmp/test.aiff" "A primary key uniquely identifies each row in a database table. It cannot contain null values."
 ffmpeg -loglevel error -i "$tmp/test.aiff" -ar 48000 "$tmp/test.wav"
 /opt/anaconda3/bin/python test_marking.py
+/opt/anaconda3/bin/python test_storage.py
 /opt/anaconda3/bin/python checks.py "$tmp/test.wav"
 node teacher.mjs
 node test.mjs "$tmp/test.wav"

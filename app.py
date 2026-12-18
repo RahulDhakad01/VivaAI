@@ -25,7 +25,7 @@ async def guard(req: Request, next):
     return res
 
 
-DB = Depends(database)
+DB = Depends(database, scope="function")
 
 
 def one(db, sql, *args):

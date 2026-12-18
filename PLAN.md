@@ -19,7 +19,7 @@ Only teachers choose the assignment format, allocation, marking mode and release
 
 ## Hosted architecture
 
-Vercel serves the Vite build and routes API calls to a FastAPI function. PostgreSQL persists classroom data. The browser converts recordings to bounded 16 kHz mono WAV for Gemini transcription. Local development uses SQLite and Whisper by default.
+Vercel serves the Vite build and routes API calls to a FastAPI function. A private Vercel Blob store persists the classroom SQLite snapshot with conditional writes. The browser converts recordings to bounded 16 kHz mono WAV for Gemini transcription. Local development uses SQLite and Whisper by default.
 
 ## Reliability and verification
 - Local FastAPI server serves compiled React and same-origin API. SQLite transactions protect enrolments, submissions and grading. Validate uploads, roles, counts and lengths. Bind to loopback. Hosted classrooms require HTTPS, backups, identity verification and rate limits.

@@ -1,22 +1,14 @@
-"""Shared SQL for local SQLite and hosted PostgreSQL."""
+"""Local SQLite file or an optimistic, private Vercel Blob snapshot for small demos."""
 
-import os, sqlite3, threading
-from contextlib import closing, contextmanager
+import os, sqlite3, threading, gzip, re
+from contextlib import closing
+import httpx
 from fastapi import HTTPException
 from dotenv import load_dotenv
 
 load_dotenv()
 HOSTED = os.getenv("VERCEL") == "1" or os.getenv("VIVA_HOSTED") == "1"
-DSN = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
-if os.getenv("VIVA_DB") and not HOSTED:
-    DSN = None
-if DSN:
-    import psycopg
-    from psycopg.rows import dict_row
-
-    Conflict = psycopg.errors.UniqueViolation
-else:
-    Conflict = sqlite3.IntegrityError
+Conflict = sqlite3.IntegrityError
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,role TEXT,email TEXT UNIQUE,pw TEXT);
@@ -35,52 +27,106 @@ class Store:
         self.db = db
 
     def execute(self, sql, args=()):
-        if DSN:
-            sql = sql.replace("?", "%s")
         return self.db.execute(sql, args)
 
     def lock_attempt(self, aid):
-        if DSN:
-            self.execute("SELECT id FROM attempts WHERE id=? FOR UPDATE", (aid,))
-        else:
-            self.execute("BEGIN IMMEDIATE")
+        self.db.execute("BEGIN IMMEDIATE")
 
 
-def connect():
-    if DSN:
-        return psycopg.connect(
-            DSN, connect_timeout=10, prepare_threshold=None, row_factory=dict_row
+class Snapshot:
+    """Read without the CDN cache and conditionally replace only the version we loaded."""
+
+    def __init__(self):
+        self.store = os.getenv("BLOB_STORE_ID", "").removeprefix("store_")
+        if not re.fullmatch(r"[a-zA-Z0-9-]+", self.store):
+            raise HTTPException(
+                503, "Connect a private Vercel Blob store to VivaAI and redeploy."
+            )
+        from vercel.oidc import get_vercel_oidc_token_sync
+
+        try:
+            token = get_vercel_oidc_token_sync()
+        except Exception:
+            raise HTTPException(
+                503, "Vercel storage authorization is unavailable."
+            ) from None
+        self.headers = {
+            "Authorization": "Bearer " + token,
+            "x-vercel-blob-store-id": self.store,
+        }
+        env = "production" if os.getenv("VERCEL_ENV") == "production" else "preview"
+        self.path = f"vivaai/{env}/classroom-v1.bin"
+        self.etag = None
+
+    def request(self, method, url, **kw):
+        try:
+            res = httpx.request(method, url, timeout=12, **kw)
+        except httpx.HTTPError:
+            raise HTTPException(
+                503, "Storage connection interrupted. Reload before retrying."
+            ) from None
+        if res.status_code in (409, 412):
+            raise HTTPException(
+                409, "Another update arrived first. Reload and retry your change."
+            )
+        if not res.is_success and not (method == "GET" and res.status_code == 404):
+            raise HTTPException(
+                503,
+                f"Private storage {method} failed ({res.status_code}). Please retry.",
+            )
+        return res
+
+    def read(self):
+        res = self.request(
+            "GET",
+            f"https://{self.store.lower()}.private.blob.vercel-storage.com/{self.path}",
+            params={"cache": "0"},
+            headers=self.headers,
         )
-    if HOSTED:
-        raise HTTPException(
-            503, "Configure DATABASE_URL with a PostgreSQL connection and redeploy."
+        if res.status_code == 404:
+            return None
+        self.etag = res.headers.get("etag")
+        if not self.etag:
+            raise HTTPException(503, "Storage version missing. Updates paused.")
+        return gzip.decompress(res.content)
+
+    def save(self, data):
+        headers = {
+            **self.headers,
+            "x-api-version": "13",
+            "x-add-random-suffix": "0",
+            "x-vercel-blob-access": "private",
+            "x-content-type": "application/octet-stream",
+            "x-allow-overwrite": "1" if self.etag else "0",
+        }
+        if self.etag:
+            headers["x-if-match"] = self.etag
+        self.request(
+            "PUT",
+            "https://vercel.com/api/blob",
+            params={"pathname": self.path},
+            headers=headers,
+            content=gzip.compress(data, compresslevel=2, mtime=0),
         )
-    db = sqlite3.connect(
-        os.getenv("VIVA_DB", "viva.sqlite"), timeout=10, check_same_thread=False
-    )
-    db.row_factory = sqlite3.Row
-    return db
 
 
 def database():
     global ready
-    with closing(connect()) as db:
-        with lock:
-            if not ready:
-                if DSN:
-                    with db.transaction():
-                        db.execute("SELECT pg_advisory_xact_lock(786021042)")
-                        for sql in SCHEMA.replace(
-                            "id INTEGER PRIMARY KEY", "id SERIAL PRIMARY KEY"
-                        ).split(";"):
-                            if sql.strip():
-                                db.execute(sql)
-                else:
+    path = ":memory:" if HOSTED else os.getenv("VIVA_DB", "viva.sqlite")
+    with closing(sqlite3.connect(path, timeout=10, check_same_thread=False)) as db:
+        db.row_factory = sqlite3.Row
+        if HOSTED:
+            store = Snapshot()
+            data = store.read()
+            if data is not None:
+                db.deserialize(data)
+            db.executescript(SCHEMA)
+        else:
+            with lock:
+                if not ready:
                     db.executescript("PRAGMA journal_mode=WAL;" + SCHEMA)
-                ready = True
-        try:
+                    ready = True
+        with db:
             yield Store(db)
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
+        if HOSTED and db.total_changes:
+            store.save(db.serialize())
