@@ -27,7 +27,7 @@ def fake(method, url, headers, **kw):
         if not saved:
             return httpx.Response(404)
         return httpx.Response(
-            200, content=saved["data"], headers={"etag": str(saved["v"])}
+            200, content=saved["data"], headers={"etag": '"%s"' % saved["v"]}
         )
     assert headers["x-vercel-blob-access"] == "private"
     if saved and headers.get("x-if-match") != str(saved["v"]):

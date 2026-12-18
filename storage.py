@@ -66,8 +66,9 @@ class Snapshot:
                 503, "Storage connection interrupted. Reload before retrying."
             ) from None
         if res.status_code in (409, 412):
+            version = "update" if self.etag else "create"
             raise HTTPException(
-                409, "Another update arrived first. Reload and retry your change."
+                409, f"Another update arrived first. Reload and retry your change. ({version} {res.status_code})"
             )
         if not res.is_success and not (method == "GET" and res.status_code == 404):
             raise HTTPException(
@@ -85,7 +86,7 @@ class Snapshot:
         )
         if res.status_code == 404:
             return None
-        self.etag = res.headers.get("etag")
+        self.etag = res.headers.get("etag", "").removeprefix('W/').strip('"')
         if not self.etag:
             raise HTTPException(503, "Storage version missing. Updates paused.")
         return gzip.decompress(res.content)
